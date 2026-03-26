@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>King Bingo Pro - Dynamic Rules</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body { font-family: sans-serif; background-color: #1a3a4a; color: white; margin: 0; text-align: center; }
+        .stats-bar { display: grid; grid-template-columns: repeat(5, 1fr); background: #0f2530; padding: 10px; font-size: 10px; border-bottom: 2px solid #ff6600; }
+        .stats-bar span { display: block; font-size: 13px; font-weight: bold; color: #00ffcc; }
+        
+        /* የጨዋታ አይነት ማሳያ */
+        .rule-banner { background: #ff6600; color: white; padding: 8px; font-weight: bold; font-size: 16px; text-transform: uppercase; border-radius: 0 0 15px 15px; margin-bottom: 10px; }
+
+        .live-container { display: flex; justify-content: space-around; padding: 5px; }
+        .board-75 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; width: 40%; background: #0f2530; padding: 5px; border-radius: 5px; font-size: 10px; }
+        .ball-cell { background: #2c5466; padding: 5px 0; border-radius: 2px; }
+        .ball-cell.called { background: #ff3300; box-shadow: 0 0 5px white; }
+
+        .game-area { width: 55%; }
+        .current-ball { background: radial-gradient(circle, #007bff, #003366); width: 60px; height: 60px; border-radius: 50%; line-height: 60px; font-size: 24px; font-weight: bold; margin: 0 auto 10px; border: 3px solid #fff; }
+
+        .cartela { background: #fff; color: #000; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 5px; border-radius: 5px; }
+        .cell { background: #eee; padding: 10px 0; font-weight: bold; font-size: 14px; border-radius: 3px; position: relative; }
+        .cell.marked { background: #28a745; color: white; }
+        .cell.marked::after { content: '●'; position: absolute; font-size: 8px; top: 1px; right: 2px; color: gold; }
+
+        .btn-bingo { background: linear-gradient(to bottom, #ff9900, #cc3300); color: white; border: none; padding: 15px; width: 90%; border-radius: 30px; font-size: 20px; font-weight: bold; margin-top: 15px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div id="game-view">
+        <div class="stats-bar">
+            <div>ደራሽ<span id="stat-derash">330</span></div>
+            <div>ተጫዋች<span>38</span></div>
+            <div>ውርርድ<span>10.00</span></div>
+            <div>ጥሪ<span id="stat-calls">0</span></div>
+            <div>Call<span id="stat-call-count">0</span></div>
+        </div>
+
+        <div class="rule-banner" id="game-rule-text">የጨዋታ አይነት፡ በመፈለግ ላይ...</div>
+
+        <div class="live-container">
+            <div class="board-75" id="main-board"></div>
+
+            <div class="game-area">
+                <div class="current-ball" id="active-num">-</div>
+                <div class="cartela" id="player-cartela"></div>
+                <button class="btn-bingo" onclick="claimBingo()">BINGO!</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const webapp = window.Telegram.WebApp;
+        webapp.expand();
+
+        let currentRule = "";
+        let calledNumbers = [];
+        let myCartela = [];
+        let markedIndices = [12]; // 12 is the center FREE space
+
+        const rules = [
+            "ማዕዘን (4 Corners)",
+            "2 መስመር (Horizontal/Vertical)",
+            "ዲያጎናል (Diagonal)",
+            "ሙሉ ዝግ (Full House)",
+            "ፈጣን 12 ጥሪ (First 12 Calls)"
+        ];
+
+        function initGame() {
+            // 1. የጨዋታ ህግ መምረጥ
+            currentRule = rules[Math.floor(Math.random() * rules.length)];
+            document.getElementById('game-rule-text').innerText = "የጨዋታ አይነት፡ " + currentRule;
+
+            // 2. ቦርዱን መሙላት (1-75)
+            const mb = document.getElementById('main-board');
+            for(let i=1; i<=75; i++) {
+                let d = document.createElement('div');
+                d.className = 'ball-cell'; d.id = 'n' + i; d.innerText = i;
+                mb.appendChild(d);
+            }
+
+            // 3. ካርቴላ ማመንጨት (ለተጫዋቹ)
+            generateCartela();
+            
+            // 4. ጥሪ መጀመር
+            setInterval(drawBall, 3500);
+        }
+
+        function generateCartela() {
+            const container = document.getElementById('player-cartela');
+            let cardData = [];
+            for(let c=0; c<5; c++) {
+                let col = [];
+                let min = c*15 + 1;
+                while(col.length < 5) {
+                    let r = Math.floor(Math.random()*15) + min;
+                    if(!col.includes(r)) col.push(r);
+                }
+                cardData.push(col.sort((a,b)=>a-b));
+            }
+
+            for(let r=0; r<5; r++) {
+                for(let c=0; c<5; c++) {
+                    let val = (r==2 && c==2) ? "*" : cardData[c][r];
+                    let div = document.createElement('div');
+                    div.className = 'cell';
+                    div.innerText = val;
+                    if(val == "*") div.classList.add('marked');
+                    div.id = 'cell-' + val;
+                    container.appendChild(div);
+                    myCartela.push(val);
+                }
+            }
+        }
+
+        function drawBall() {
+            if(calledNumbers.length >= 75) return;
+            let num;
+            do { num = Math.floor(Math.random()*75) + 1; } while(calledNumbers.includes(num));
+            
+            calledNumbers.push(num);
+            document.getElementById('active-num').innerText = num;
+            document.getElementById('n'+num).classList.add('called');
+            document.getElementById('stat-call-count').innerText = calledNumbers.length;
+
+            // አውቶማቲክ ማርክ
+            let cell = document.getElementById('cell-' + num);
+            if(cell) {
+                cell.classList.add('marked');
+                let idx = myCartela.indexOf(num);
+                if(!markedIndices.includes(idx)) markedIndices.push(idx);
+            }
+        }
+
+        function claimBingo() {
+            // የአሸናፊነት ማረጋገጫ Logic
+            let isWinner = false;
+            
+            if(currentRule.includes("ማዕዘን")) {
+                if([0, 4, 20, 24].every(i => markedIndices.includes(i))) isWinner = true;
+            } 
+            else if(currentRule.includes("ሙሉ ዝግ")) {
+                if(markedIndices.length === 25) isWinner = true;
+            }
+            else if(currentRule.includes("12 ጥሪ")) {
+                if(markedIndices.length >= 12 && calledNumbers.length <= 25) isWinner = true;
+            }
+            // ... ሌሎች ቼኮች እዚህ ይገባሉ
+
+            if(isWinner) {
+                webapp.showAlert("ቢንጎ! እንኳን ደስ አለዎት! 330 ብር ወደ አካውንትዎ ገብቷል።");
+            } else {
+                webapp.showAlert("አልተዘጋም! እባክዎ ካርቴላዎን ደግመው ይፈትሹ።");
+            }
+        }
+
+        initGame();
+    </script>
+</body>
+</html>
